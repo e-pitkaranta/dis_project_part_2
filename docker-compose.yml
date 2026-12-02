@@ -10,6 +10,65 @@ services:
     volumes:
       - fi_leader_data:/var/lib/postgresql
 
+  fi-follower:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: nordtix
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: nordtix
+    ports:
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - fi_follower_data:/var/lib/postgresql
+
+  se-leader:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: nordtix
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: nordtix
+    ports:
+      - "127.0.0.1:5435:5432"
+    volumes:
+      - se_leader_data:/var/lib/postgresql
+
+  se-follower:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: nordtix
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: nordtix
+    ports:
+      - "127.0.0.1:5436:5432"
+    volumes:
+      - se_follower_data:/var/lib/postgresql
+
+  no-leader:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: nordtix
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: nordtix
+    ports:
+      - "127.0.0.1:5437:5432"
+    volumes:
+      - no_leader_data:/var/lib/postgresql
+
+  no-follower:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: nordtix
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: nordtix
+    ports:
+      - "127.0.0.1:5438:5432"
+    volumes:
+      - no_follower_data:/var/lib/postgresql
+
 volumes:
   fi_leader_data:
- 
+  fi_follower_data:
+  se_leader_data:
+  se_follower_data:
+  no_leader_data:
+  no_follower_data:
