@@ -4,7 +4,6 @@ services:
     environment:
       POSTGRES_USER: nordtix
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      REPLICATOR_PASSWORD: ${REPLICATOR_PASSWORD}
       POSTGRES_DB: nordtix
     ports:
       - "127.0.0.1:5433:5432"
@@ -17,11 +16,15 @@ services:
     environment:
       POSTGRES_USER: nordtix
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      REPLICATOR_PASSWORD: ${REPLICATOR_PASSWORD}
       POSTGRES_DB: nordtix
+      LEADER_HOST: fi-leader
     ports:
       - "127.0.0.1:5434:5432"
+    entrypoint: ["bash", "/follower-start.sh"]
     volumes:
       - fi_follower_data:/var/lib/postgresql
+      - ./scripts/follower-start.sh:/follower-start.sh:ro
 
   se-leader:
     image: postgres:18
