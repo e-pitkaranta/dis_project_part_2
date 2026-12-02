@@ -34,6 +34,7 @@ services:
       POSTGRES_DB: nordtix
     ports:
       - "127.0.0.1:5435:5432"
+    command: ["postgres", "-c", "wal_level=logical"]
     volumes:
       - se_leader_data:/var/lib/postgresql
 
@@ -43,10 +44,14 @@ services:
       POSTGRES_USER: nordtix
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: nordtix
+      REPLICATOR_PASSWORD: ${REPLICATOR_PASSWORD}
+      LEADER_HOST: se-leader
     ports:
       - "127.0.0.1:5436:5432"
+    entrypoint: ["bash", "/follower-start.sh"]
     volumes:
       - se_follower_data:/var/lib/postgresql
+      - ./scripts/follower-start.sh:/follower-start.sh:ro
 
   no-leader:
     image: postgres:18
@@ -56,6 +61,7 @@ services:
       POSTGRES_DB: nordtix
     ports:
       - "127.0.0.1:5437:5432"
+    command: ["postgres", "-c", "wal_level=logical"]
     volumes:
       - no_leader_data:/var/lib/postgresql
 
@@ -65,10 +71,14 @@ services:
       POSTGRES_USER: nordtix
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: nordtix
+      REPLICATOR_PASSWORD: ${REPLICATOR_PASSWORD}
+      LEADER_HOST: no-leader
     ports:
       - "127.0.0.1:5438:5432"
+    entrypoint: ["bash", "/follower-start.sh"]
     volumes:
       - no_follower_data:/var/lib/postgresql
+      - ./scripts/follower-start.sh:/follower-start.sh:ro
 
 volumes:
   fi_leader_data:
