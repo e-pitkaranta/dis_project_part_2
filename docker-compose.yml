@@ -4,6 +4,7 @@ services:
     environment:
       POSTGRES_USER: nordtix
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      REPLICATOR_PASSWORD: ${REPLICATOR_PASSWORD}
       POSTGRES_DB: nordtix
     ports:
       - "127.0.0.1:5433:5432"
