@@ -9,6 +9,7 @@ services:
       - "127.0.0.1:5433:5432"
     volumes:
       - fi_leader_data:/var/lib/postgresql
+    command: ["postgres", "-c", "wal_level=logical"]
 
   fi-follower:
     image: postgres:18
