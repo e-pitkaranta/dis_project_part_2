@@ -4,10 +4,9 @@ import bcrypt
 from psycopg.types.json import Jsonb
 
 # Opens connection to FI-leader
-connection = psycopg.connect(host="localhost", port=5433, dbname="nordtix", user="nordtix", password=os.environ["POSTGRES_PASSWORD"])
-
-# Remove old event data so that the script can be run again safely.
-connection.execute("TRUNCATE ticket_type, event RESTART IDENTITY CASCADE")
+connection_fi = psycopg.connect(host="localhost", port=5433, dbname="nordtix", user="nordtix", password=os.environ["POSTGRES_PASSWORD"])
+connection_se = psycopg.connect(host="localhost", port=5435, dbname="nordtix", user="nordtix", password=os.environ["POSTGRES_PASSWORD"])
+connection_no = psycopg.connect(host="localhost", port=5437, dbname="nordtix", user="nordtix", password=os.environ["POSTGRES_PASSWORD"])
 
 # Makes hash password
 password_hash = bcrypt.hashpw("salasana123".encode(), bcrypt.gensalt()).decode()
@@ -72,39 +71,93 @@ fi_events = [
      [("General", 39.00, 200, 0, 0), ("Premium", 79.00, 100, 5, 20)]),
 ]
 
+se_events = [
+    ("Stockholm Midsummer Festival", "festival", "Gärdet Arena", "2027-06-25 15:00", 540, 16,
+     {"stages": 4, "camping": False},
+     [("Standard", 85.00, 3000, 0, 0), ("VIP", 195.00, 200, 10, 20)]),
+
+    ("Gothenburg Symphony Night", "concert", "Gothenburg Concert Hall", "2027-03-05 19:00", 130, 0,
+     {"genre": "classical"},
+     [("Stalls", 75.00, 150, 10, 15), ("Balcony", 55.00, 80, 4, 20)]),
+
+    ("Malmö Pop Night", "concert", "Malmö Arena", "2027-04-17 20:00", 150, 12,
+     {"stages": 1, "support_acts": 1},
+     [("Standard", 60.00, 2000, 0, 0), ("VIP", 150.00, 100, 10, 10)]),
+
+    ("Uppsala Student Revue", "play", "Uppsala Theatre", "2027-05-08 18:00", 140, 12,
+     {"program": "Revue", "intermission_min": 15},
+     [("Stalls", 40.00, 90, 6, 15), ("Balcony", 28.00, 50, 5, 10)]),
+
+    ("Lund Folk Evening", "concert", "Lund Concert Hall", "2027-02-27 19:30", 110, 0,
+     {"genre": "folk"},
+     [("General", 35.00, 250, 0, 0), ("Premium", 70.00, 60, 6, 10)]),
+]
+
+no_events = [
+    ("Oslo Fjord Festival", "festival", "Oslo Harbour Park", "2027-08-13 15:00", 660, 16,
+     {"stages": 3, "camping": True},
+     [("Standard", 95.00, 3500, 0, 0), ("VIP", 220.00, 250, 10, 25)]),
+
+    ("Bergen Jazz Weekend", "concert", "Bergen Concert Hall", "2027-05-29 19:00", 150, 0,
+     {"genre": "jazz"},
+     [("Stalls", 70.00, 140, 7, 20), ("Balcony", 50.00, 60, 3, 20)]),
+
+    ("Trondheim Rock Night", "concert", "Trondheim Arena", "2027-03-27 20:00", 180, 18,
+     {"stages": 1, "support_acts": 2},
+     [("Standard", 65.00, 1800, 0, 0), ("VIP", 160.00, 90, 9, 10)]),
+
+    ("A Doll's House at Stavanger Theatre", "play", "Stavanger Theatre", "2027-04-24 18:30", 160, 12,
+     {"program": "A Doll's House", "intermission_min": 20},
+     [("Stalls", 72.00, 100, 10, 10), ("Balcony", 48.00, 60, 4, 15)]),
+
+    ("Tromsø Northern Lights Concert", "concert", "Tromsø Culture House", "2027-01-30 20:00", 110, 0,
+     {"genre": "chamber"},
+     [("General", 45.00, 180, 0, 0), ("Premium", 90.00, 60, 6, 10)]),
+]
+
 # Add information to users table
 # for name, email, country, role in users:
 #     connection.execute(
 #         "INSERT INTO users (name, email, password_hash, country, role) VALUES (%s, %s, %s, %s, %s)",
 #         (name, email, password_hash, country, role))
 
+def seed_events(connection, organizer_id, country, events):
+    """Inserts events, ticket types and seats into one country's database."""
 
-# Insert every Finnish event and then its ticket types.
-for name, event_type, venue, starts_at, duration_min, age_limit, extra_info, ticket_types in fi_events:
-    # Organizer 4 (Matti) and country FI are the same for all Finnish events.
+    # Remove old event data so that the script can be run again safely.
+    connection.execute("TRUNCATE ticket_type, event CASCADE")
+
+    for name, event_type, venue, starts_at, duration_min, age_limit, extra_info, ticket_types in events:
+    # Organizer 5 (Matti) and country FI are the same for all Finnish events. Other countries has also only one Organizer (for now)
     # RETURNING event_id gives back the id that the database just created.
-    result = connection.execute(
-        "INSERT INTO event (organizer_id, name, type, country, venue, starts_at, duration_min, age_limit, extra_info) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING event_id",
-        (4, name, event_type, "FI", venue, starts_at, duration_min, age_limit, Jsonb(extra_info)))
-    event_id = result.fetchone()[0]
-
-    # Insert the ticket types of this event using the id we just got.
-    for tt_name, price, quantity, rows, seats_per_row in ticket_types:
         result = connection.execute(
-            "INSERT INTO ticket_type (event_id, name, price, quantity) VALUES (%s, %s, %s, %s) RETURNING ticket_type_id",
-            (event_id, tt_name, price, quantity))
-        ticket_type_id = result.fetchone()[0]
+            "INSERT INTO event (organizer_id, name, type, country, venue, starts_at, duration_min, age_limit, extra_info) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING event_id",
+            (organizer_id, name, event_type, country, venue, starts_at, duration_min, age_limit, Jsonb(extra_info)))
+        event_id = result.fetchone()[0]
 
-        if rows > 0:
-            for row in range(1, rows + 1):
-                for seat in range(1, seats_per_row + 1):
-                    label = f"Row {row}, seat {seat}"
-                    connection.execute(
-                        "INSERT INTO seat (ticket_type_id, label) VALUES (%s, %s)",
-                        (ticket_type_id, label))
+        # Insert the ticket types of this event using the id we just got.
+        for tt_name, price, quantity, rows, seats_per_row in ticket_types:
+            result = connection.execute(
+                "INSERT INTO ticket_type (event_id, name, price, quantity) VALUES (%s, %s, %s, %s) RETURNING ticket_type_id",
+                (event_id, tt_name, price, quantity))
+            ticket_type_id = result.fetchone()[0]
+
+            if rows > 0:
+                for row in range(1, rows + 1):
+                    for seat in range(1, seats_per_row + 1):
+                        label = f"Row {row}, seat {seat}"
+                        connection.execute(
+                            "INSERT INTO seat (ticket_type_id, label) VALUES (%s, %s)",
+                            (ticket_type_id, label))
                 
 
-connection.commit()
+    connection.commit()
 
-connection.close()
+seed_events(connection_fi, 5, "FI", fi_events)
+seed_events(connection_se, 6, "SE", se_events)
+seed_events(connection_no, 7, "NO", no_events)
+
+connection_fi.close()
+connection_se.close()
+connection_no.close()
