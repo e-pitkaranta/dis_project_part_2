@@ -1,4 +1,6 @@
 import os
+import random
+import uuid
 import psycopg
 import bcrypt
 from psycopg.types.json import Jsonb
@@ -154,9 +156,69 @@ def seed_events(connection, organizer_id, country, events):
 
     connection.commit()
 
+def seed_orders(connection, count):
+    result = connection.execute(
+        "SELECT user_id FROM users WHERE role = 'customer'"
+    )
+    customers = result.fetchall()
+
+    result = connection.execute(
+        "SELECT ticket_type_id, event_id, price FROM ticket_type"
+    )
+    ticket_types = result.fetchall()
+
+    for i in range(count):
+        customer = random.choice(customers)
+        ticket_type = random.choice(ticket_types)
+        quantity = random.randint(1, 3)
+
+        customer_id = customer[0]
+        ticket_type_id = ticket_type[0]
+        event_id = ticket_type[1]
+        price = ticket_type[2]
+        total_price = price * quantity
+
+        result = connection.execute(
+            "INSERT INTO orders (user_id, event_id, status, total_price) "
+            "VALUES (%s, %s, %s, %s) RETURNING order_id",
+            (customer_id, event_id, "confirmed", total_price))
+        order_id = result.fetchone()[0]
+
+        # Find free seats for this ticket type (seats that no ticket uses yet).
+        # A standing ticket type has no seats, so this list is empty for it.
+        result = connection.execute(
+            "SELECT seat_id FROM seat WHERE ticket_type_id = %s "
+            "AND seat_id NOT IN (SELECT seat_id FROM ticket WHERE seat_id IS NOT NULL) "
+            "LIMIT %s",
+            (ticket_type_id, quantity))
+        free_seats = result.fetchall()
+
+        # Create one ticket for each purchased ticket.
+        for n in range(quantity):
+            if n < len(free_seats):
+                seat_id = free_seats[n][0]
+            else:
+                seat_id = None  # standing ticket has no seat
+            code = uuid.uuid4().hex  # unique random code for the QR code
+            connection.execute(
+                "INSERT INTO ticket (order_id, ticket_type_id, seat_id, code, status) "
+                "VALUES (%s, %s, %s, %s, %s)",
+                (order_id, ticket_type_id, seat_id, code, "confirmed"))
+
+        # Update the counter of sold tickets of this ticket type.
+        connection.execute(
+            "UPDATE ticket_type SET sold = sold + %s WHERE ticket_type_id = %s",
+            (quantity, ticket_type_id))
+
+    connection.commit()
+    
 seed_events(connection_fi, 5, "FI", fi_events)
 seed_events(connection_se, 6, "SE", se_events)
 seed_events(connection_no, 7, "NO", no_events)
+
+seed_orders(connection_fi, 10)
+seed_orders(connection_se, 10)
+seed_orders(connection_no, 10)
 
 connection_fi.close()
 connection_se.close()
