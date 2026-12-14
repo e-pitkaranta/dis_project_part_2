@@ -5,6 +5,7 @@ the returned events into one list and sorts them by start time.
 """
 from backend.db_connections import get_connection
 from psycopg.rows import dict_row
+from concurrent.futures import ThreadPoolExecutor
 
 def fetch_events_from_country(country, search_text=None, event_type=None):
     """Fetches upcoming events from one country's leader database.
@@ -51,6 +52,9 @@ def fetch_events_from_country(country, search_text=None, event_type=None):
 def browse_events(countries, search_text=None, event_type=None):
     """Fetches upcoming events from several countries and combines them into one list.
 
+    The queries are sent to the countries' databases in parallel, so the
+    total time is the response time of the slowest database, not the sum.
+
     Args:
         countries: list of country codes, e.g. ["SE", "NO"].
         search_text: optional text to search from event names (case-insensitive).
@@ -64,9 +68,16 @@ def browse_events(countries, search_text=None, event_type=None):
 
     all_events = []
 
-    for country in countries:
-        rows = fetch_events_from_country(country, search_text, event_type)
-        all_events.extend(rows)
+    with ThreadPoolExecutor() as executor:
+        futures = []
+        
+        for country in countries:
+            future = executor.submit(fetch_events_from_country, country, search_text, event_type)
+            futures.append(future)
+
+        for future in futures:
+            rows = future.result()
+            all_events.extend(rows)
 
     all_events.sort(key=get_start_time)
 
