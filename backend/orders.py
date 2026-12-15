@@ -11,6 +11,10 @@ from backend.db_connections import get_connection
 class SeatUnavailableError(Exception):
     """Raised when a selected seat is already reserved or sold."""
 
+class OrderNotPendingError(Exception):
+    """Raised when an order cannot be confirmed: it has expired,
+    been cancelled or been confirmed already."""
+
 
 def reserve_seats(country, user_id, ticket_type_id, seat_ids):
     """Reserves the selected seats for a customer in one transaction.
@@ -92,6 +96,43 @@ def reserve_seats(country, user_id, ticket_type_id, seat_ids):
 
     return order_id
 
+
+def confirm_order(country, order_id):
+    """Confirms a pending order and its tickets after a successful payment.
+
+    The order is confirmed only if it is still pending and was made less than
+    10 minutes ago. The order and its tickets are updated in one transaction.
+
+    Args:
+        country: country code of the event's database ("FI", "SE" or "NO").
+        order_id: id of the pending order.
+
+    Raises:
+        OrderNotPendingError: if the order has expired, been cancelled,
+            been confirmed already or does not exist.
+    """
+    with get_connection(country) as connection:
+        cursor = connection.cursor()
+
+        update_order = """
+        UPDATE orders SET status = 'confirmed'
+        WHERE order_id = %s AND status = 'pending' AND ordered_at > now() - interval '10 minutes'
+        """
+        cursor.execute(update_order, [order_id])
+        
+        if cursor.rowcount == 0:
+            raise OrderNotPendingError( 
+                f"Order {order_id} cannot be confirmed: it has expired, "
+                f"been cancelled, been confirmed already or does not exist")
+
+        update_ticket = """
+        UPDATE ticket SET status = 'confirmed' WHERE order_id = %s AND status = 'reserved'
+        """
+
+        cursor.execute(update_ticket, [order_id])
+
+
+
 if __name__ == "__main__":
     # Find test data from the Finnish database: a Norwegian customer (Ingrid)
     # and the first two free seats of one seated ticket type.
@@ -127,9 +168,11 @@ if __name__ == "__main__":
     print(f"Customer {user_id} tries to reserve seats {seat_ids} "
           f"(ticket type {ticket_type_id})")
 
+
     # Test 1: reserving free seats should succeed.
     order_id = reserve_seats("FI", user_id, ticket_type_id, seat_ids)
     print(f"Test 1 OK: order {order_id} created with status 'pending'")
+
 
     # Test 2: reserving the same seats again should fail.
     try:
@@ -137,3 +180,23 @@ if __name__ == "__main__":
         print("Test 2 FAILED: the same seats were reserved twice")
     except SeatUnavailableError as error:
         print(f"Test 2 OK: second reservation was rejected ({error})")
+
+    
+    # Test 3: confirming the pending order should succeed.
+    confirm_order("FI", order_id)
+    with get_connection("FI") as connection:
+        cursor = connection.cursor(row_factory=dict_row)
+        cursor.execute("SELECT status FROM orders WHERE order_id = %s", [order_id])
+        order_status = cursor.fetchone()["status"]
+        cursor.execute("SELECT status FROM ticket WHERE order_id = %s", [order_id])
+        ticket_statuses = []
+        for row in cursor.fetchall():
+            ticket_statuses.append(row["status"])
+    print(f"Test 3 OK: order is '{order_status}', tickets are {ticket_statuses}")
+
+    # Test 4: confirming the same order again should fail.
+    try:
+        confirm_order("FI", order_id)
+        print("Test 4 FAILED: the order was confirmed twice")
+    except OrderNotPendingError as error:
+        print(f"Test 4 OK: second confirmation was rejected ({error})")
