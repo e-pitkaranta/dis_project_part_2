@@ -11,6 +11,8 @@ from backend.db_connections import get_connection
 class SeatUnavailableError(Exception):
     """Raised when a selected seat is already reserved or sold."""
 
+class TicketsUnavailableError(Exception):
+    """Raised when there are not enough standing tickets left."""
 
 class OrderNotPendingError(Exception):
     """Raised when an order cannot be confirmed: it has expired,
@@ -36,7 +38,7 @@ def reserve_seats(country, user_id, ticket_type_id, seat_ids):
 
     Raises:
         SeatUnavailableError: if a seat does not exist for this ticket type
-        or is already reserved or sold.
+            or is already reserved or sold.
     """
     cancel_expired_reservations(country)
     sorted_seat_ids = sorted(seat_ids)
@@ -45,24 +47,23 @@ def reserve_seats(country, user_id, ticket_type_id, seat_ids):
         cursor = connection.cursor(row_factory=dict_row)
 
         lock_seats_query = """
-            SELECT s.seat_id
-            FROM seat s
-            WHERE s.seat_id = ANY(%s) AND s.ticket_type_id = %s
-            ORDER BY s.seat_id
-            FOR UPDATE
+        SELECT s.seat_id
+        FROM seat s
+        WHERE s.seat_id = ANY(%s) AND s.ticket_type_id = %s
+        ORDER BY s.seat_id
+        FOR UPDATE
         """
         cursor.execute(lock_seats_query, [sorted_seat_ids, ticket_type_id])
         locked_seats = cursor.fetchall()
-
 
         if len(locked_seats) != len(sorted_seat_ids):
             raise SeatUnavailableError(
                 f"Some of the seats {sorted_seat_ids} do not belong to ticket type {ticket_type_id}")
 
         taken_seats_query = """
-            SELECT t.seat_id
-            FROM ticket t
-            WHERE t.seat_id = ANY(%s)
+        SELECT t.seat_id
+        FROM ticket t
+        WHERE t.seat_id = ANY(%s)
         """
         cursor.execute(taken_seats_query, [sorted_seat_ids])
         taken_rows = cursor.fetchall()
@@ -73,27 +74,96 @@ def reserve_seats(country, user_id, ticket_type_id, seat_ids):
                 taken_ids.append(row["seat_id"])
             raise SeatUnavailableError(f"Seats already reserved or sold: {taken_ids}")
 
-
-        cursor.execute(
-            "SELECT price, event_id FROM ticket_type WHERE ticket_type_id = %s",
-            [ticket_type_id])
+        select_ticket_type = """
+        SELECT price, event_id
+        FROM ticket_type
+        WHERE ticket_type_id = %s
+        """
+        cursor.execute(select_ticket_type, [ticket_type_id])
         ticket_type = cursor.fetchone()
         total_price = ticket_type["price"] * len(sorted_seat_ids)
 
-        cursor.execute("""
-            INSERT INTO orders (user_id, event_id, status, total_price)
-            VALUES (%s, %s, 'pending', %s)
-            RETURNING order_id
-        """, [user_id, ticket_type["event_id"], total_price])
+        insert_order = """
+        INSERT INTO orders (user_id, event_id, status, total_price)
+        VALUES (%s, %s, 'pending', %s)
+        RETURNING order_id
+        """
+        cursor.execute(insert_order, [user_id, ticket_type["event_id"], total_price])
         order_id = cursor.fetchone()["order_id"]
 
-
+        insert_ticket = """
+        INSERT INTO ticket (order_id, ticket_type_id, seat_id, code, status)
+        VALUES (%s, %s, %s, %s, 'reserved')
+        """
         for seat_id in sorted_seat_ids:
-            code = uuid.uuid4().hex   # unique code for the QR code
-            cursor.execute("""
-                INSERT INTO ticket (order_id, ticket_type_id, seat_id, code, status)
-                VALUES (%s, %s, %s, %s, 'reserved')
-            """, [order_id, ticket_type_id, seat_id, code])
+            code = uuid.uuid4().hex
+            cursor.execute(insert_ticket, [order_id, ticket_type_id, seat_id, code])
+
+    return order_id
+
+
+def reserve_standing(country, user_id, ticket_type_id, ticket_count):
+    """Reserves standing tickets (no seats) for a customer in one transaction.
+
+    Locks the row of the ticket type (FOR UPDATE), so that two buyers cannot
+    buy the last tickets at the same time. Increases the sold counter and
+    creates an order with status 'pending' and the tickets with status
+    'reserved' and no seat.
+
+    Args:
+        country: country code of the event's database ("FI", "SE" or "NO").
+        user_id: id of the customer who buys the tickets.
+        ticket_type_id: id of the standing ticket type.
+        ticket_count: how many tickets the customer buys.
+
+    Returns:
+        The order_id of the new pending order.
+
+    Raises:
+        TicketsUnavailableError: if there are not enough tickets left.
+    """
+    cancel_expired_reservations(country)
+
+    with get_connection(country) as connection:
+        cursor = connection.cursor(row_factory=dict_row)
+
+        lock_ticket_type = """
+        SELECT price, event_id, quantity, sold
+        FROM ticket_type
+        WHERE ticket_type_id = %s
+        FOR UPDATE
+        """
+        cursor.execute(lock_ticket_type, [ticket_type_id])
+        ticket_type = cursor.fetchone()
+
+        if ticket_type["sold"] + ticket_count > ticket_type["quantity"]:
+            tickets_left = ticket_type["quantity"] - ticket_type["sold"]
+            raise TicketsUnavailableError(
+                f"Only {tickets_left} tickets left, cannot reserve {ticket_count}")
+
+        increase_sold_counter = """
+        UPDATE ticket_type SET sold = sold + %s
+        WHERE ticket_type_id = %s
+        """
+        cursor.execute(increase_sold_counter, [ticket_count, ticket_type_id])
+
+        total_price = ticket_type["price"] * ticket_count
+
+        insert_order = """
+        INSERT INTO orders (user_id, event_id, status, total_price)
+        VALUES (%s, %s, 'pending', %s)
+        RETURNING order_id
+        """
+        cursor.execute(insert_order, [user_id, ticket_type["event_id"], total_price])
+        order_id = cursor.fetchone()["order_id"]
+
+        insert_ticket = """
+        INSERT INTO ticket (order_id, ticket_type_id, seat_id, code, status)
+        VALUES (%s, %s, %s, %s, 'reserved')
+        """
+        for n in range(ticket_count):
+            code = uuid.uuid4().hex
+            cursor.execute(insert_ticket, [order_id, ticket_type_id, None, code])
 
     return order_id
 
@@ -134,11 +204,12 @@ def confirm_order(country, order_id):
 
 
 def cancel_expired_reservations(country):
-    """Cancels pending orders that are older than 10 minutes and frees their seats.
+    """Cancels pending orders that are older than 10 minutes and frees their tickets.
 
-    The orders get the status 'cancelled' and their tickets are deleted, so that
-    the seats become available to other customers. Runs in its own transaction
-    and is called before every new reservation.
+    The orders get the status 'cancelled'. Standing tickets are given back to
+    the sold counter of their ticket type, and all tickets of the orders are
+    deleted, so that the seats and tickets become available to other customers.
+    Runs in its own transaction and is called before every new reservation.
 
     Args:
         country: country code of the database ("FI", "SE" or "NO").
@@ -154,13 +225,28 @@ def cancel_expired_reservations(country):
         WHERE status = 'pending' AND ordered_at <= now() - interval '10 minutes'
         RETURNING order_id
         """
-
         cursor.execute(update_pending)
         cancelled_rows = cursor.fetchall()
 
         cancelled_ids = []
         for row in cancelled_rows:
             cancelled_ids.append(row["order_id"])
+
+        count_standing_tickets = """
+        SELECT ticket_type_id, count(*) AS ticket_count
+        FROM ticket
+        WHERE order_id = ANY(%s) AND seat_id IS NULL
+        GROUP BY ticket_type_id
+        """
+        cursor.execute(count_standing_tickets, [cancelled_ids])
+        standing_rows = cursor.fetchall()
+
+        decrease_sold_counter = """
+        UPDATE ticket_type SET sold = sold - %s
+        WHERE ticket_type_id = %s
+        """
+        for row in standing_rows:
+            cursor.execute(decrease_sold_counter, [row["ticket_count"], row["ticket_type_id"]])
 
         delete_ticket = """
         DELETE FROM ticket WHERE order_id = ANY(%s)
@@ -267,3 +353,49 @@ if __name__ == "__main__":
     # Test 6: the freed seat can be reserved again.
     new_order_id = reserve_seats("FI", user_id, ticket_type_id, [seat_ids[0] + 2])
     print(f"Test 6 OK: the freed seat was reserved again in order {new_order_id}")
+
+        # Find a standing ticket type (a ticket type with no seats) in Finland.
+    with get_connection("FI") as connection:
+        cursor = connection.cursor(row_factory=dict_row)
+        cursor.execute("""
+            SELECT tt.ticket_type_id, tt.quantity, tt.sold
+            FROM ticket_type tt
+            WHERE NOT EXISTS (SELECT 1 FROM seat s WHERE s.ticket_type_id = tt.ticket_type_id)
+            ORDER BY tt.ticket_type_id
+            LIMIT 1
+        """)
+        standing = cursor.fetchone()
+    standing_id = standing["ticket_type_id"]
+    print(f"\nStanding ticket type {standing_id}: "
+          f"{standing['sold']} sold of {standing['quantity']}")
+
+
+    # Test 7: reserving 3 standing tickets should increase the sold counter by 3.
+    standing_order_id = reserve_standing("FI", user_id, standing_id, 3)
+    with get_connection("FI") as connection:
+        cursor = connection.cursor(row_factory=dict_row)
+        cursor.execute("SELECT sold FROM ticket_type WHERE ticket_type_id = %s", [standing_id])
+        sold_after = cursor.fetchone()["sold"]
+    print(f"Test 7 OK: order {standing_order_id} created, sold is now {sold_after}")
+
+
+    # Test 8: reserving more tickets than are left should fail.
+    tickets_left = standing["quantity"] - sold_after
+    try:
+        reserve_standing("FI", user_id, standing_id, tickets_left + 1)
+        print("Test 8 FAILED: more tickets were reserved than were left")
+    except TicketsUnavailableError as error:
+        print(f"Test 8 OK: too large reservation was rejected ({error})")
+
+
+    # Test 9: when the standing reservation expires, the tickets go back on sale.
+    with get_connection("FI") as connection:
+        connection.execute(
+            "UPDATE orders SET ordered_at = now() - interval '11 minutes' WHERE order_id = %s",
+            [standing_order_id])
+    cancel_expired_reservations("FI")
+    with get_connection("FI") as connection:
+        cursor = connection.cursor(row_factory=dict_row)
+        cursor.execute("SELECT sold FROM ticket_type WHERE ticket_type_id = %s", [standing_id])
+        sold_final = cursor.fetchone()["sold"]
+    print(f"Test 9 OK: after the reservation expired, sold is back to {sold_final}")
