@@ -399,3 +399,50 @@ if __name__ == "__main__":
         cursor.execute("SELECT sold FROM ticket_type WHERE ticket_type_id = %s", [standing_id])
         sold_final = cursor.fetchone()["sold"]
     print(f"Test 9 OK: after the reservation expired, sold is back to {sold_final}")
+
+    
+    # Test 10: two customers try to reserve the same free seat at the same time.
+    # Only one of them should succeed, the other must be rejected.
+    from concurrent.futures import ThreadPoolExecutor
+
+    with get_connection("FI") as connection:
+        cursor = connection.cursor(row_factory=dict_row)
+        find_erik = "SELECT user_id FROM users WHERE email = %s"
+        cursor.execute(find_erik, ["erik.johansson@example.com"])
+        erik_id = cursor.fetchone()["user_id"]
+
+        find_free_seat = """
+        SELECT seat_id
+        FROM seat
+        WHERE ticket_type_id = %s
+          AND seat_id NOT IN (SELECT seat_id FROM ticket WHERE seat_id IS NOT NULL)
+        ORDER BY seat_id
+        LIMIT 1
+        """
+        cursor.execute(find_free_seat, [ticket_type_id])
+        contested_seat = cursor.fetchone()["seat_id"]
+
+    def try_to_reserve(buyer_name, buyer_id):
+        """Tries to reserve the contested seat and returns the result as text."""
+        try:
+            new_order = reserve_seats("FI", buyer_id, ticket_type_id, [contested_seat])
+            return f"{buyer_name}: reserved seat {contested_seat} (order {new_order})"
+        except SeatUnavailableError as error:
+            return f"{buyer_name}: rejected ({error})"
+
+    print(f"\nTest 10: Ingrid and Erik try to reserve seat {contested_seat} at the same time")
+    with ThreadPoolExecutor() as executor:
+        ingrid_future = executor.submit(try_to_reserve, "Ingrid", user_id)
+        erik_future = executor.submit(try_to_reserve, "Erik", erik_id)
+        results = [ingrid_future.result(), erik_future.result()]
+
+    successes = 0
+    for result in results:
+        print("  " + result)
+        if "reserved seat" in result:
+            successes = successes + 1
+
+    if successes == 1:
+        print("Test 10 OK: exactly one customer got the seat")
+    else:
+        print(f"Test 10 FAILED: {successes} customers got the seat")
