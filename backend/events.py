@@ -85,7 +85,6 @@ def browse_events(countries, search_text=None, event_type=None):
 
 def get_start_time(event):
     """Returns the start time of an event. Used as the sort key in browse_events."""
-    
     return event["starts_at"]
 
 if __name__ == "__main__":
