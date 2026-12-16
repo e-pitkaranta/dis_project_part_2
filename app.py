@@ -42,7 +42,8 @@ def init_session_state():
 def show_sidebar():
     """Shows the location selector and the login form or the logged-in user."""
     st.sidebar.title("🎫 NordTix")
-    location = st.sidebar.selectbox("Your location (nearest server)", COUNTRIES)
+    location = st.sidebar.selectbox("Your location (nearest server)", COUNTRIES,
+                                    disabled=st.session_state.user is not None)
 
     if st.session_state.user is None:
         st.sidebar.subheader("Log in")
