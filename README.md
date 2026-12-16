@@ -1,1 +1,128 @@
 # NordTix prototype
+
+NordTix is a prototype of an event ticketing service for Finland, Sweden and Norway.
+Each country has its own PostgreSQL database, and the service lets users browse events across countries and buy tickets.
+
+## Requirements
+
+- Docker with Docker Compose
+- Python 3.12 (with `pip`)
+
+## Libraries
+
+- [PostgreSQL 18](https://www.postgresql.org/) (official Docker image `postgres:18`)
+- [psycopg 3](https://www.psycopg.org/): PostgreSQL driver for Python
+- [bcrypt](https://pypi.org/project/bcrypt/): password hashing
+- [Streamlit](https://streamlit.io/): user interface
+
+## Installation
+
+```bash
+cp .env.example .env            # then set POSTGRES_PASSWORD and REPLICATOR_PASSWORD
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+scripts/setup.sh
+```
+
+`scripts/setup.sh` builds the whole system from an empty state.
+It starts the containers, creates the tables, sets up replication and adds the mock data.
+To start again from scratch, run `docker compose down -v` first.
+
+## Running
+
+The Python code reads the database password from the environment, so load `.env` first:
+
+```bash
+source .venv/bin/activate
+set -a; source .env; set +a
+streamlit run app.py
+```
+
+## Databases
+
+Six PostgreSQL 18 containers (`docker-compose.yml`), one leader and one follower per country:
+
+| Country | Leader | Follower |
+|---|---|---|
+| FI | `fi-leader` (port 5433) | `fi-follower` (port 5434) |
+| SE | `se-leader` (port 5435) | `se-follower` (port 5436) |
+| NO | `no-leader` (port 5437) | `no-follower` (port 5438) |
+
+Every leader has the same six tables (`sql/schema.sql`): `users`, `event`, `ticket_type`, `seat`, `orders` and `ticket`.
+
+Mock data (`scripts/seed.py`):
+- 28 users
+- 15 events (5 per country), each with two ticket types: one standing and one seated, or two seated
+- About 2,200 seats
+- 30 confirmed orders (10 per country) with their tickets
+
+## Partitioning
+
+The data is partitioned by the event's country.
+An event, its ticket types, seats, orders and tickets are stored only in the database of that country.
+A purchase therefore touches only one database, so no distributed transaction is needed.
+
+Event and ticket type ids are kept unique across the countries with id ranges:
+- FI starts from 1
+- SE starts from 1,000,000 (`sql/id_ranges_se.sql`)
+- NO starts from 2,000,000 (`sql/id_ranges_no.sql`)
+
+## Replication
+
+- **Followers:** each leader streams its WAL to its follower with synchronous replication (`sql/sync_replication.sql`).
+  A commit is confirmed only after the follower has received it, so a confirmed purchase is not lost if the leader fails.
+  The followers are read-only copies created with `pg_basebackup` (`scripts/follower-start.sh`).
+- **Users:** the `users` table is created only in the FI leader and copied to the SE and NO leaders with logical replication.
+  FI has the publication `users_publication` and SE/NO have the subscriptions.
+  A user can therefore log in against any country's database.
+
+## Implemented scenarios
+
+1. **Browsing events from several countries** (`backend/events.py`).
+   The search is sent to the selected countries' databases in parallel (`ThreadPoolExecutor`).
+   The results are combined into one list sorted by start time.
+   The total time is that of the slowest database, not the sum.
+2. **Buying a ticket** (`backend/orders.py`).
+   - The seats (or, for standing tickets, the ticket type row) are locked with `SELECT ... FOR UPDATE`, so two customers cannot buy the same seat or the last tickets at the same time.
+   - The purchase is first a reservation: a `pending` order with `reserved` tickets.
+   - Paying confirms the order and its tickets.
+   - A reservation not paid within 10 minutes expires. The order is cancelled and its seats and tickets go back on sale.
+
+## Test users
+
+All test users have the password `salasana123`. Only customers can buy tickets.
+
+| Email | Role | Country |
+|---|---|---|
+| `laura.nieminen@example.com` | customer | FI |
+| `erik.johansson@example.com` | customer | SE |
+| `ingrid.solberg@example.com` | customer | NO |
+| `matti.virtanen@example.com` | organizer | FI |
+| `sara.korhonen@example.com` | ticket_checker | FI |
+| `admin@nordtix.example` | administrator | FI |
+
+The full list is in `scripts/seed.py`.
+
+## Tests
+
+Each backend module has tests that run when the module is started directly.
+Run them from the project root with `.env` loaded:
+
+```bash
+python -m backend.events   # browsing, search, filters, ticket types and seats
+python -m backend.orders   # reservation, confirmation, expiry and two buyers competing for one seat
+python -m backend.auth     # login, also against the NO database
+```
+
+To check replication on the FI leader:
+
+```bash
+docker compose exec fi-leader psql -U nordtix -d nordtix -c "SELECT application_name, state, sync_state FROM pg_stat_replication"
+```
+
+`walreceiver` is the follower (`sync`).
+`users_subscription_se` and `users_subscription_no` are the logical subscriptions (`async`).
+
+## Video
+

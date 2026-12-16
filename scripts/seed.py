@@ -1,16 +1,20 @@
+# Adds the mock data: users to FI (replicated to SE and NO), and events,
+# ticket types, seats and orders to each country's own database.
+# Run by scripts/setup.sh. Needs POSTGRES_PASSWORD from .env.
 import os
 import random
+import time
 import uuid
 import psycopg
 import bcrypt
 from psycopg.types.json import Jsonb
 
-# Opens connection to FI-leader
+# Connections to the leaders of FI, SE and NO
 connection_fi = psycopg.connect(host="localhost", port=5433, dbname="nordtix", user="nordtix", password=os.environ["POSTGRES_PASSWORD"])
 connection_se = psycopg.connect(host="localhost", port=5435, dbname="nordtix", user="nordtix", password=os.environ["POSTGRES_PASSWORD"])
 connection_no = psycopg.connect(host="localhost", port=5437, dbname="nordtix", user="nordtix", password=os.environ["POSTGRES_PASSWORD"])
 
-# Makes hash password
+# All test users get the same password, salasana123, stored as a bcrypt hash
 password_hash = bcrypt.hashpw("salasana123".encode(), bcrypt.gensalt()).decode()
 
 users = [
@@ -52,6 +56,7 @@ users = [
 
 fi_events = [
     # (name, type, venue, starts_at, duration_min, age_limit, extra_info, ticket_types)
+    # ticket type: (name, price, quantity, rows, seats_per_row); 0 rows = standing tickets
     ("Helsinki Winter Concert", "concert", "Helsinki Ice Hall", "2027-02-14 19:00", 150, 0,
      {"stages": 1},
      [("Standard", 49.90, 500, 0, 0), ("VIP", 129.00, 60, 6, 10)]),
@@ -117,11 +122,39 @@ no_events = [
      [("General", 45.00, 180, 0, 0), ("Premium", 90.00, 60, 6, 10)]),
 ]
 
-# Add information to users table
-# for name, email, country, role in users:
-#     connection.execute(
-#         "INSERT INTO users (name, email, password_hash, country, role) VALUES (%s, %s, %s, %s, %s)",
-#         (name, email, password_hash, country, role))
+def seed_users(connection):
+    """Inserts the users into the Finnish database.
+
+    Users are created only in Finland. Logical replication copies them
+    to the Swedish and Norwegian databases.
+    """
+    # ON CONFLICT skips users that already exist, so the script can be run again.
+    insert_user = """
+    INSERT INTO users (name, email, password_hash, country, role)
+    VALUES (%s, %s, %s, %s, %s)
+    ON CONFLICT (email) DO NOTHING
+    """
+    for name, email, country, role in users:
+        connection.execute(insert_user, (name, email, password_hash, country, role))
+
+    connection.commit()
+
+def wait_for_users(connection, expected_count):
+    """Waits until logical replication has copied all users to this database.
+
+    Events and orders refer to users, so they can be added only after this.
+    Stops with an error if the users have not arrived in 30 seconds.
+    """
+    count_users = "SELECT count(*) FROM users"
+
+    for attempt in range(30):
+        result = connection.execute(count_users)
+        user_count = result.fetchone()[0]
+        if user_count >= expected_count:
+            return
+        time.sleep(1)
+
+    raise RuntimeError(f"Users were not replicated: {user_count} of {expected_count} arrived")
 
 def seed_events(connection, organizer_id, country, events):
     """Inserts events, ticket types and seats into one country's database."""
@@ -130,8 +163,7 @@ def seed_events(connection, organizer_id, country, events):
     connection.execute("TRUNCATE ticket_type, event CASCADE")
 
     for name, event_type, venue, starts_at, duration_min, age_limit, extra_info, ticket_types in events:
-    # Organizer 5 (Matti) and country FI are the same for all Finnish events. Other countries has also only one Organizer (for now)
-    # RETURNING event_id gives back the id that the database just created.
+        # RETURNING event_id gives back the id that the database just created.
         result = connection.execute(
             "INSERT INTO event (organizer_id, name, type, country, venue, starts_at, duration_min, age_limit, extra_info) "
             "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING event_id",
@@ -157,6 +189,8 @@ def seed_events(connection, organizer_id, country, events):
     connection.commit()
 
 def seed_orders(connection, count):
+    # Creates confirmed orders for random customers and ticket types,
+    # so that some seats and tickets are already sold.
     result = connection.execute(
         "SELECT user_id FROM users WHERE role = 'customer'"
     )
@@ -212,9 +246,15 @@ def seed_orders(connection, count):
 
     connection.commit()
     
-seed_events(connection_fi, 5, "FI", fi_events)
-seed_events(connection_se, 6, "SE", se_events)
-seed_events(connection_no, 7, "NO", no_events)
+# Users first, because events and orders refer to them.
+seed_users(connection_fi)
+wait_for_users(connection_se, len(users))
+wait_for_users(connection_no, len(users))
+
+# Organizers: Matti (2) in FI, Anna (3) in SE and Ola (4) in NO.
+seed_events(connection_fi, 2, "FI", fi_events)
+seed_events(connection_se, 3, "SE", se_events)
+seed_events(connection_no, 4, "NO", no_events)
 
 seed_orders(connection_fi, 10)
 seed_orders(connection_se, 10)

@@ -1,4 +1,6 @@
-
+-- The same six tables are created on every leader (FI, SE and NO).
+-- users is created in FI and copied to SE and NO with logical replication.
+-- The other tables hold only the events of the database's own country.
 
 CREATE TABLE users (
     user_id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

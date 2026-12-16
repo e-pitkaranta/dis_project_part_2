@@ -1,3 +1,8 @@
+# Six PostgreSQL servers: a leader and a follower for each country.
+# Leaders use wal_level=logical, because the users table is copied from FI
+# to SE and NO with logical replication.
+# Followers start with scripts/follower-start.sh, which copies their leader.
+# scripts/setup.sh starts the containers in the right order.
 services:
   fi-leader:
     image: postgres:18

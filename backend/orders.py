@@ -354,7 +354,7 @@ if __name__ == "__main__":
     new_order_id = reserve_seats("FI", user_id, ticket_type_id, [seat_ids[0] + 2])
     print(f"Test 6 OK: the freed seat was reserved again in order {new_order_id}")
 
-        # Find a standing ticket type (a ticket type with no seats) in Finland.
+    # Find a standing ticket type (a ticket type with no seats) in Finland.
     with get_connection("FI") as connection:
         cursor = connection.cursor(row_factory=dict_row)
         cursor.execute("""
