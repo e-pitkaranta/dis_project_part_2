@@ -11,15 +11,15 @@ clicks or types something. Values that must be remembered between these
 reruns are kept in st.session_state.
 """
 import time
+import psycopg
 from datetime import datetime, timedelta
-
 import streamlit as st
-
 from backend.auth import login
 from backend.events import browse_events, get_ticket_types, get_seats
 from backend.orders import (reserve_seats, reserve_standing, confirm_order,
                             SeatUnavailableError, TicketsUnavailableError,
                             OrderNotPendingError)
+
 
 COUNTRIES = ["FI", "SE", "NO"]
 EVENT_TYPES = ["All", "concert", "festival", "play"]
@@ -37,6 +37,12 @@ def init_session_state():
     for key in defaults:
         if key not in st.session_state:
             st.session_state[key] = defaults[key]
+
+
+def show_database_down_message(country):
+    """Shows a message when the leader database of a country cannot be reached."""
+    st.error(f"Ticket sales in {country} are temporarily unavailable, because the "
+             f"{country} leader database cannot be reached. Browsing still works.")
 
 
 def show_sidebar():
@@ -125,7 +131,12 @@ def show_event_page():
     st.caption(f"{event['country']} · {event['venue']} · "
                f"{event['starts_at'].strftime('%d.%m.%Y %H:%M')} · {event['type']}")
 
-    ticket_types = get_ticket_types(event["country"], event["event_id"])
+    # Ticket types come from the leader, so show a message if it is down
+    try:
+        ticket_types = get_ticket_types(event["country"], event["event_id"])
+    except psycopg.OperationalError:
+        show_database_down_message(event["country"])
+        return
 
     st.subheader("Ticket types")
     for ticket_type in ticket_types:
@@ -213,6 +224,9 @@ def show_seat_selection(event, ticket_type):
         except SeatUnavailableError as error:
             st.error(f"Someone was faster: {error}. Please choose other seats.")
             return
+        except psycopg.OperationalError:
+            show_database_down_message(event["country"])
+            return
 
         selected_labels = []
         for seat_id in sorted(selected_seat_ids):
@@ -236,6 +250,9 @@ def show_standing_selection(event, ticket_type):
                                         ticket_type["ticket_type_id"], int(ticket_count))
         except TicketsUnavailableError as error:
             st.error(f"Not enough tickets: {error}")
+            return
+        except psycopg.OperationalError:
+            show_database_down_message(event["country"])
             return
 
         save_order(event, ticket_type, order_id, int(ticket_count), None)
@@ -287,6 +304,9 @@ def show_payment_page():
         except OrderNotPendingError:
             st.session_state.order["expired"] = True
             st.rerun()
+        except psycopg.OperationalError:
+            show_database_down_message(order["country"])
+            return
         st.session_state.message = (f"Payment successful! Order {order['order_id']} "
                                     f"is confirmed.")
         st.session_state.order = None

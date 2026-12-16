@@ -10,6 +10,7 @@ from backend.orders import cancel_expired_reservations
 
 def fetch_events_from_country(country, search_text=None, event_type=None):
     """Fetches upcoming events from one country's leader database.
+        if the leader is down, the events are read from the country's follower.
 
     Args:
         country: country code "FI", "SE" or "NO".
@@ -43,7 +44,7 @@ def fetch_events_from_country(country, search_text=None, event_type=None):
     ORDER BY e.starts_at
     """
 
-    with get_connection(country) as connection:
+    with get_connection(country, allow_follower=True) as connection:
         cursor = connection.cursor(row_factory=dict_row)
         cursor.execute(search_query, params)
         rows = cursor.fetchall()
