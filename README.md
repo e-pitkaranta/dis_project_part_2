@@ -22,7 +22,7 @@ cp .env.example .env            # then set POSTGRES_PASSWORD and REPLICATOR_PASS
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-scripts/setup.sh
+bash scripts/setup.sh
 ```
 
 `scripts/setup.sh` builds the whole system from an empty state.
@@ -73,6 +73,7 @@ Event and ticket type ids are kept unique across the countries with id ranges:
 - **Followers:** each leader streams its WAL to its follower with synchronous replication (`sql/sync_replication.sql`).
   A commit is confirmed only after the follower has received it, so a confirmed purchase is not lost if the leader fails.
   The followers are read-only copies created with `pg_basebackup` (`scripts/follower-start.sh`).
+  If the leader does not answer, read-only queries (browsing, login) use the follower instead.
 - **Users:** the `users` table is created only in the FI leader and copied to the SE and NO leaders with logical replication.
   FI has the publication `users_publication` and SE/NO have the subscriptions.
   A user can therefore log in against any country's database.
@@ -124,5 +125,23 @@ docker compose exec fi-leader psql -U nordtix -d nordtix -c "SELECT application_
 `walreceiver` is the follower (`sync`).
 `users_subscription_se` and `users_subscription_no` are the logical subscriptions (`async`).
 
+To test the failover, stop a leader with `docker compose stop fi-leader`.
+Finnish events can still be browsed, but buying tickets to them shows a message.
+Start it again with `docker compose start fi-leader`.
+
+## Differences from the Part 1 design
+
+- **Failover:** if a leader is down, browsing and login read from the country's follower. Ticket sales in that country stop until the leader is back, because the follower is read-only. Promoting the follower to a new leader is not automated.
+- **Payment:** the external payment service is simulated with a "Pay" button.
+- **Access control:** roles are checked in the application (only customers can buy). The database views from Part 1 are not implemented.
+- **Scenarios:** browsing and buying are implemented. Registration, event creation and ticket checking are not.
+- **Orders:** one order contains one ticket type. The data model supports several.
+- **Expiry:** expired reservations are cleaned up when a reservation is made or the seat map is loaded, not by a background job.
+
 ## Video
 
+## Use of AI
+
+Claude (Anthropic) was used as a programming tutor: to explain concepts, give code skeletons and hints, and write docstrings and tests.
+Parts of the code (`backend/auth.py`, the ticket type and seat queries, the Streamlit user interface, the follower fallback and `scripts/setup.sh`) were written with Claude.
+The design (Part 1) is the author's own, and the author reviewed and tested all of the code.
