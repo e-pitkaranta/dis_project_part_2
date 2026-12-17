@@ -24,7 +24,7 @@ def login(email, password, country="FI"):
         The user as a dictionary (user_id, name, email, country, role),
         or None if the email does not exist or the password is wrong.
     """
-    with get_connection(country) as connection:
+    with get_connection(country, allow_follower=True) as connection:
         cursor = connection.cursor(row_factory=dict_row)
 
         find_user = """
