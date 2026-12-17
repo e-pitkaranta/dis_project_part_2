@@ -140,8 +140,10 @@ Start it again with `docker compose start fi-leader`.
 
 ## Video
 
+
 ## Use of AI
 
-Claude (Anthropic) was used as a tutor during the project: to explain concepts, give hints and code skeletons, and write docstrings and tests.
-The backend was written step by step with this help. The user interface, the setup script and some smaller parts were made mostly with AI.
-The design (Part 1) is my own, and I reviewed and tested all of the code.
+Claude (Anthropic) was used as a programming tutor: to explain concepts, give hints and code skeletons, and write docstrings and tests.
+With this help I built the database setup (Docker, schema, partitioning, replication) and the core of the backend (`events.py`, `orders.py`) step by step.
+The design and the decisions on what to build are my own. The code of some parts was written mostly by Claude: `auth.py`, the ticket type and seat queries, the Streamlit user interface, the follower fallback, `scripts/setup.sh` and this README.
+I reviewed and tested all of the code, and I can explain how each part works.
