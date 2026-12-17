@@ -142,6 +142,6 @@ Start it again with `docker compose start fi-leader`.
 
 ## Use of AI
 
-Claude (Anthropic) was used as a programming tutor: to explain concepts, give code skeletons and hints, and write docstrings and tests.
-Parts of the code (`backend/auth.py`, the ticket type and seat queries, the Streamlit user interface, the follower fallback and `scripts/setup.sh`) were written with Claude.
-The design (Part 1) is the author's own, and the author reviewed and tested all of the code.
+Claude (Anthropic) was used as a tutor during the project: to explain concepts, give hints and code skeletons, and write docstrings and tests.
+The backend was written step by step with this help. The user interface, the setup script and some smaller parts were made mostly with AI.
+The design (Part 1) is my own, and I reviewed and tested all of the code.
