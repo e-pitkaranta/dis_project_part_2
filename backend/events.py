@@ -10,7 +10,8 @@ from backend.orders import cancel_expired_reservations
 
 def fetch_events_from_country(country, search_text=None, event_type=None):
     """Fetches upcoming events from one country's leader database.
-        if the leader is down, the events are read from the country's follower.
+
+    If the leader is down, the events are read from the country's follower..
 
     Args:
         country: country code "FI", "SE" or "NO".
