@@ -144,10 +144,6 @@ Start it again with `docker compose start fi-leader`.
 - **Orders:** one order contains one ticket type. The data model supports several.
 - **Expiry:** expired reservations are cleaned up when a reservation is made or the tickets of an event are viewed, not by a background job.
 
-## Video
-
-[NordTix prototype demo (YouTube)](https://youtu.be/LISÄÄ_LINKKI)
-
 ## Use of AI
 
 Claude (Anthropic) was used as a programming tutor: to explain concepts, give hints and code skeletons, and write docstrings and tests.
