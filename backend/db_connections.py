@@ -1,4 +1,4 @@
-"""Opens connections to the leader databases of each country (FI, SE, NO).
+"""Opens connections to the databases of each country (FI, SE, NO).
 
 The backend uses this module to find the right database for each country,
 so that other files do not need to know the ports.

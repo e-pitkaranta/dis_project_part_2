@@ -189,8 +189,12 @@ def seed_events(connection, organizer_id, country, events):
     connection.commit()
 
 def seed_orders(connection, count):
-    # Creates confirmed orders for random customers and ticket types,
-    # so that some seats and tickets are already sold.
+    """Creates confirmed orders for random customers and ticket types.
+
+    Args:
+        connection: an open connection to one country's leader database.
+        count: how many orders to create.
+    """
     result = connection.execute(
         "SELECT user_id FROM users WHERE role = 'customer'"
     )

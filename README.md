@@ -5,6 +5,7 @@ Each country has its own PostgreSQL database, and the service lets users browse 
 
 ## Requirements
 
+- Linux, macOS or Windows with WSL2 (tested on Ubuntu in WSL2)
 - Docker with Docker Compose
 - Python 3.12 (with `pip`)
 
@@ -24,6 +25,8 @@ source .venv/bin/activate
 pip install -r requirements.txt
 bash scripts/setup.sh
 ```
+
+The `.env` file holds the database passwords. It is not in the repository, so create it from `.env.example` and choose any passwords.
 
 `scripts/setup.sh` builds the whole system from an empty state.
 It starts the containers, creates the tables, sets up replication and adds the mock data.
@@ -74,9 +77,11 @@ Event and ticket type ids are kept unique across the countries with id ranges:
   A commit is confirmed only after the follower has received it, so a confirmed purchase is not lost if the leader fails.
   The followers are read-only copies created with `pg_basebackup` (`scripts/follower-start.sh`).
   If the leader does not answer, read-only queries (browsing, login) use the follower instead.
+  A follower can also be promoted to a new leader if its leader fails (not automated in the prototype).
 - **Users:** the `users` table is created only in the FI leader and copied to the SE and NO leaders with logical replication.
   FI has the publication `users_publication` and SE/NO have the subscriptions.
   A user can therefore log in against any country's database.
+  In the user interface, "Your location" chooses which country's database is used for the login.
 
 ## Implemented scenarios
 
@@ -124,6 +129,7 @@ docker compose exec fi-leader psql -U nordtix -d nordtix -c "SELECT application_
 
 `walreceiver` is the follower (`sync`).
 `users_subscription_se` and `users_subscription_no` are the logical subscriptions (`async`).
+Replace `fi-leader` with `se-leader` or `no-leader` to check the other countries. They show only their own follower, because the users table is published only from Finland.
 
 To test the failover, stop a leader with `docker compose stop fi-leader`.
 Finnish events can still be browsed, but buying tickets to them shows a message.
@@ -136,10 +142,11 @@ Start it again with `docker compose start fi-leader`.
 - **Access control:** roles are checked in the application (only customers can buy). The database views from Part 1 are not implemented.
 - **Scenarios:** browsing and buying are implemented. Registration, event creation and ticket checking are not.
 - **Orders:** one order contains one ticket type. The data model supports several.
-- **Expiry:** expired reservations are cleaned up when a reservation is made or the seat map is loaded, not by a background job.
+- **Expiry:** expired reservations are cleaned up when a reservation is made or the tickets of an event are viewed, not by a background job.
 
 ## Video
 
+[NordTix prototype demo (YouTube)](https://youtu.be/LISÄÄ_LINKKI)
 
 ## Use of AI
 

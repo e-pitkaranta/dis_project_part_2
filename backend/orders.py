@@ -209,7 +209,8 @@ def cancel_expired_reservations(country):
     The orders get the status 'cancelled'. Standing tickets are given back to
     the sold counter of their ticket type, and all tickets of the orders are
     deleted, so that the seats and tickets become available to other customers.
-    Runs in its own transaction and is called before every new reservation.
+    Runs in its own transaction and is called before every new reservation
+    and when ticket types or seats are fetched.
 
     Args:
         country: country code of the database ("FI", "SE" or "NO").

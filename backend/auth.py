@@ -2,6 +2,8 @@
 
 The users table is copied from the Finnish database to all countries,
 so a user can log in against any country's database.
+
+If the leader is down, the login is checked from the follower.
 """
 import bcrypt
 from psycopg.rows import dict_row
