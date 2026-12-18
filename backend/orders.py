@@ -328,14 +328,29 @@ if __name__ == "__main__":
         print(f"Test 4 OK: second confirmation was rejected ({error})")
 
 
-    # Test 5: an expired reservation is cancelled and its seats become free.
-    # Make a new reservation and move its order time 11 minutes back,
+    # Test 5: an expired reservation is cancelled and its seat becomes free.
+    # Find a free seat, reserve it and move the order time 11 minutes back,
     # as if the customer had not paid in time.
-    expired_order_id = reserve_seats("FI", user_id, ticket_type_id, [seat_ids[0] + 2])
     with get_connection("FI") as connection:
-        connection.execute(
-            "UPDATE orders SET ordered_at = now() - interval '11 minutes' WHERE order_id = %s",
-            [expired_order_id])
+        cursor = connection.cursor(row_factory=dict_row)
+        find_free_seat = """
+        SELECT seat_id
+        FROM seat
+        WHERE ticket_type_id = %s
+          AND seat_id NOT IN (SELECT seat_id FROM ticket WHERE seat_id IS NOT NULL)
+        ORDER BY seat_id
+        LIMIT 1
+        """
+        cursor.execute(find_free_seat, [ticket_type_id])
+        expiring_seat = cursor.fetchone()["seat_id"]
+
+    expired_order_id = reserve_seats("FI", user_id, ticket_type_id, [expiring_seat])
+    with get_connection("FI") as connection:
+        move_order_time_back = """
+        UPDATE orders SET ordered_at = now() - interval '11 minutes'
+        WHERE order_id = %s
+        """
+        connection.execute(move_order_time_back, [expired_order_id])
 
     cancelled_count = cancel_expired_reservations("FI")
 
@@ -348,6 +363,11 @@ if __name__ == "__main__":
         ticket_count = cursor.fetchone()["ticket_count"]
     print(f"Test 5 OK: cancelled {cancelled_count} order(s); order {expired_order_id} "
           f"is '{expired_status}' and has {ticket_count} tickets left")
+
+
+    # Test 6: the freed seat can be reserved again.
+    new_order_id = reserve_seats("FI", user_id, ticket_type_id, [expiring_seat])
+    print(f"Test 6 OK: the freed seat was reserved again in order {new_order_id}")
 
 
     # Test 6: the freed seat can be reserved again.
